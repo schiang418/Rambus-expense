@@ -475,10 +475,12 @@ app.post('/api/reports/:slug/parse', async (req, res) => {
       await saveManifest(m);
     }
 
-    const receipts = await Promise.all(m.images.map(async i => ({
+    // Images are referenced by URL, not embedded: a report can hold dozens of
+    // receipts and base64 payloads were blowing up phone memory and request size
+    const receipts = m.images.map(i => ({
       id: i.id,
       filename: i.originalName,
-      imageBase64: (await fsp.readFile(path.join(reportDir(slug), i.storedName))).toString('base64'),
+      imageUrl: `/api/reports/${slug}/images/${i.id}`,
       date: i.parsed?.date || '',
       amount: i.parsed?.amount ?? 0,
       currency: normCurrency(i.parsed?.currency),
@@ -487,7 +489,7 @@ app.post('/api/reports/:slug/parse', async (req, res) => {
       description: i.parsed?.description || '',
       original: i.parsed?.original || '',
       ...(i.parsed?.error ? { error: i.parsed.error } : {})
-    })));
+    }));
 
     receipts.sort((a, b) => {
       if (!a.date) return 1;
@@ -529,18 +531,33 @@ app.post('/api/generate', async (req, res) => {
       return res.status(400).json({ error: 'No receipts provided' });
     }
 
+    // Report mode: the browser sends receipt data only; load the images from the volume
+    let manifest = null;
+    if (reportSlug) {
+      const slug = safeSlug(reportSlug);
+      manifest = slug && await loadManifest(slug);
+      if (manifest) {
+        for (const r of receipts) {
+          if (r.imageBase64) continue;
+          const img = manifest.images.find(i => i.id === r.id);
+          if (!img) continue;
+          try {
+            r.imageBase64 = (await fsp.readFile(path.join(reportDir(slug), img.storedName))).toString('base64');
+          } catch (e) {
+            console.warn(`image missing for ${r.id}: ${e.message}`);
+          }
+        }
+      }
+    }
+
     // Recompute TWD amounts server-side (honours manual rate overrides from the table)
     await applyFx(receipts);
     const excelBuffer = await generateExcel(employeeName || 'Samuel Chiang', receipts);
 
     // When generating from a cumulative report, stamp it as generated
-    if (reportSlug) {
-      const slug = safeSlug(reportSlug);
-      const m = slug && await loadManifest(slug);
-      if (m) {
-        m.generatedAt = new Date().toISOString();
-        await saveManifest(m);
-      }
+    if (manifest) {
+      manifest.generatedAt = new Date().toISOString();
+      await saveManifest(manifest);
     }
 
     const sorted = [...receipts].sort((a, b) => (a.date || '').localeCompare(b.date || ''));

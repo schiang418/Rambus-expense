@@ -391,12 +391,19 @@ let activeReport   = null;     // currently open cumulative report {slug, name, 
 let receiptsSource = 'quick';  // which flow filled the review table: 'quick' | 'report'
 
 // ── Cumulative reports ───────────────────────────────────────────────────────
+// Readable message for a failed response, whatever the body is (JSON, HTML, text)
+async function errorFromResponse(res) {
+  const text = await res.text().catch(() => '');
+  try { const j = JSON.parse(text); if (j?.error) return j.error; } catch {}
+  const plain = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return `HTTP ${res.status}${plain ? ` – ${plain}` : ''}`;
+}
+
 async function api(url, opts) {
   const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(await errorFromResponse(res));
   const isJson = (res.headers.get('Content-Type') || '').includes('json');
-  const data = isJson ? await res.json() : null;
-  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
-  return data;
+  return isJson ? res.json() : null;
 }
 
 async function loadReports() {
@@ -711,8 +718,8 @@ function buildRow(r) {
 
   tr.innerHTML = `
     <td>
-      ${r.imageBase64
-        ? `<img class="thumb" src="data:image/jpeg;base64,${r.imageBase64}"
+      ${thumbSrc(r)
+        ? `<img class="thumb" src="${thumbSrc(r)}" loading="lazy"
                onclick="openModal('${r.id}')" title="Click to enlarge" />`
         : '<span style="color:#a0aec0;font-size:.8rem">No image</span>'}
       ${r.error ? `<span class="error-badge">⚠ ${escHtml(r.error)}</span>` : ''}
@@ -767,7 +774,7 @@ async function refreshFx(r) {
 }
 
 function rerenderRow(r) {
-  const old = document.querySelector(`tr[data-id="${r.id}"]`);
+  const old = [...document.getElementById('tableBody').rows].find(tr => tr.dataset.id === r.id);
   if (old) old.replaceWith(buildRow(r));
 }
 
@@ -816,7 +823,8 @@ async function generateReport() {
         description: r.description, original: r.original, ref: r.ref,
         currency: r.currency || 'TWD', amountTwd: r.amountTwd,
         fxRate: r.fxRate, fxOverride: r.fxOverride,
-        imageBase64: r.imageBase64
+        // report mode: the server loads images from the volume by id — don't resend them
+        imageBase64: receiptsSource === 'report' ? undefined : r.imageBase64
       }))
     };
 
@@ -826,10 +834,7 @@ async function generateReport() {
       body: JSON.stringify(payload)
     });
 
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Generation failed');
-    }
+    if (!res.ok) throw new Error(await errorFromResponse(res));
 
     const blob = await res.blob();
     const url  = URL.createObjectURL(blob);
@@ -851,10 +856,17 @@ async function generateReport() {
 }
 
 // ── Modal ─────────────────────────────────────────────────────────────────────
+function thumbSrc(r) {
+  if (r.imageUrl) return r.imageUrl;
+  if (r.imageBase64) return `data:image/jpeg;base64,${r.imageBase64}`;
+  return '';
+}
+
 function openModal(id) {
   const r = receipts.find(x => x.id === id);
-  if (!r || !r.imageBase64) return;
-  document.getElementById('modalImg').src = `data:image/jpeg;base64,${r.imageBase64}`;
+  const src = r && thumbSrc(r);
+  if (!src) return;
+  document.getElementById('modalImg').src = src;
   document.getElementById('modal').classList.add('open');
 }
 function openModalSrc(src) {
