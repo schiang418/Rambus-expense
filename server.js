@@ -22,8 +22,15 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const REPORTS_DIR = path.join(DATA_DIR, 'reports');
 fs.mkdirSync(REPORTS_DIR, { recursive: true });
 
-app.use(express.json({ limit: '100mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.json({ limit: '300mb' }));
+// The page must always be re-fetched: iOS home-screen web apps otherwise keep
+// serving a stale copy after a redeploy. Icons/manifest may be cached.
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  }
+}));
 
 // Multer: accept multiple files, store in memory
 const upload = multer({
@@ -574,6 +581,19 @@ app.post('/api/generate', async (req, res) => {
     console.error(err);
     res.status(500).json({ error: err.message });
   }
+});
+
+// Always answer errors as JSON (body-parser's 413 otherwise returns an HTML
+// page, which the browser's JSON parser turns into an unreadable message)
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  const mb = err.length ? ` (${(err.length / 1024 / 1024).toFixed(0)} MB)` : '';
+  const message = err.type === 'entity.too.large'
+    ? `Request too large${mb} — reopen the app to load the latest version, which sends receipt data without images`
+    : err.message;
+  console.error(`${status} on ${req.method} ${req.path}: ${message}`);
+  res.status(status).json({ error: message });
 });
 
 app.listen(PORT, () => console.log(`Rambus Expense server running on port ${PORT}`));

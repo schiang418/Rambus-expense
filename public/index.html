@@ -251,7 +251,7 @@
 
 <header>
   <div class="logo">Rambus Taiwan</div>
-  <div class="sub">Expense Report Generator</div>
+  <div class="sub">Expense Report Generator <span id="appVersion" style="opacity:.55;font-size:.72rem;margin-left:.4rem"></span></div>
 </header>
 
 <main>
@@ -380,6 +380,9 @@
 <div id="toast"></div>
 
 <script>
+const APP_VERSION = '2026.12.01-b';
+document.getElementById('appVersion').textContent = 'v' + APP_VERSION;
+
 const CATEGORIES = [
   'Airfare','Transportation','Lodging','Travel-Other',
   'Meals','Entertainment','Telephone','Office Supplies','Others'
